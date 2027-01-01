@@ -1,0 +1,214 @@
+execute_command:
+  name: Execute command
+  description: >-
+    Execute a validated Advanced SmartThings Web command through the local Bridge.
+    Component and capability take the identifiers from list_commands, or readable names
+    such as main and speechSynthesis when they match exactly one catalog command.
+  fields:
+    device_id:
+      name: Device
+      required: true
+      selector:
+        device:
+          integration: smartthings_web
+    component:
+      name: Component
+      default: main
+      selector:
+        text:
+    capability:
+      name: Capability
+      required: true
+      selector:
+        text:
+    command:
+      name: Command
+      required: true
+      selector:
+        text:
+    arguments:
+      name: Arguments
+      default: []
+      selector:
+        object:
+    confirm:
+      name: Confirm state
+      default: true
+      selector:
+        boolean:
+    timeout:
+      name: Confirmation timeout
+      default: 30
+      selector:
+        number:
+          min: 1
+          max: 120
+          unit_of_measurement: s
+
+list_commands:
+  name: List commands
+  description: Return the safe Advanced command catalog for one SmartThings Web device.
+  fields:
+    device_id:
+      name: Device
+      required: true
+      selector:
+        device:
+          integration: smartthings_web
+    component:
+      name: Component
+      selector:
+        text:
+    capability:
+      name: Capability
+      selector:
+        text:
+
+speak:
+  name: Speak
+  description: Speak one phrase through a unique speechSynthesis.speak Advanced command.
+  fields:
+    device_id:
+      name: Device
+      required: true
+      selector:
+        device:
+          integration: smartthings_web
+    phrase:
+      name: Phrase
+      required: true
+      selector:
+        text:
+          multiline: true
+    timeout:
+      name: Confirmation timeout
+      default: 30
+      selector:
+        number:
+          min: 1
+          max: 120
+          unit_of_measurement: s
+
+vehicle_hvac_start:
+  name: Start vehicle climate
+  description: >-
+    Start a connected vehicle's remote climate (vehicleHvacRemoteSwitch.on). Only fields
+    the car publishes are sent; fields left empty are omitted. The car acknowledges the
+    request; check its climate state afterwards.
+  fields:
+    device_id:
+      name: Vehicle
+      required: true
+      selector:
+        device:
+          integration: smartthings_web
+    duration:
+      name: Duration
+      selector:
+        number:
+          min: 0
+          max: 100
+          unit_of_measurement: min
+    temperature:
+      name: Temperature
+      selector:
+        number:
+          min: 16
+          max: 90
+          step: 0.5
+    temperature_unit:
+      name: Temperature unit
+      default: C
+      selector:
+        select:
+          options:
+            - C
+            - F
+    defog:
+      name: Defog
+      selector:
+        select:
+          options:
+            - "on"
+            - "off"
+    timeout:
+      name: Acknowledgement timeout
+      default: 60
+      selector:
+        number:
+          min: 1
+          max: 120
+          unit_of_measurement: s
+
+reload_inventory:
+  name: Reload inventory
+  description: Run one coalesced Advanced inventory reconciliation.
+
+refresh_device:
+  name: Refresh device
+  description: Execute the observed stateless refresh command for one device.
+  fields:
+    device_id:
+      name: Device ID
+      required: true
+      selector:
+        device:
+          integration: smartthings_web
+
+reconnect_realtime:
+  name: Reconnect realtime
+  description: Reconnect the Location Socket.IO keeper and resynchronize after recovery.
+get_device_history:
+  name: Get device history
+  description: Return the newest SmartThings events of one device, read now from SmartThings Advanced (up to 20).
+  fields:
+    device_id:
+      name: Device
+      required: true
+      selector:
+        device:
+          integration: smartthings_web
+    limit:
+      name: Limit
+      default: 20
+      selector:
+        number:
+          min: 1
+          max: 20
+          mode: box
+get_device_preferences:
+  name: Get device settings
+  description: Return one device's SmartThings settings (preferences) with their current values, read now from SmartThings Advanced.
+  fields:
+    device_id:
+      name: Device
+      required: true
+      selector:
+        device:
+          integration: smartthings_web
+get_location_info:
+  name: Get location info
+  description: Return each configured SmartThings location's details (name, country, time zone, temperature scale, coordinates, geofence radius), read now from SmartThings Advanced.
+list_installed_apps:
+  name: List installed apps
+  description: Return the SmartThings apps installed in each configured location (name, type, status, dates), read now from SmartThings Advanced.
+set_device_preference:
+  name: Set device setting
+  description: Change one SmartThings device setting (preference), checked against the device's own definition and confirmed by reading it back. Names and allowed values come from get_device_preferences.
+  fields:
+    device_id:
+      name: Device
+      required: true
+      selector:
+        device:
+          integration: smartthings_web
+    name:
+      name: Setting name
+      required: true
+      selector:
+        text:
+    value:
+      name: Value
+      required: true
+      selector:
+        object:

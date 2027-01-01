@@ -1,0 +1,184 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Connect SmartThings Web Bridge",
+        "description": "Open the Bridge add-on and generate a pairing code.",
+        "data": {
+          "bridge_url": "Bridge URL",
+          "pairing_code": "Pairing code"
+        }
+      },
+      "location": {
+        "title": "Choose a SmartThings location",
+        "description": "Select the location to add to Home Assistant.",
+        "data": {
+          "location_id": "Location"
+        }
+      },
+      "reauth_confirm": {
+        "title": "Renew Bridge pairing",
+        "description": "Generate a new pairing code in the Bridge add-on.",
+        "data": {
+          "pairing_code": "Pairing code"
+        }
+      }
+    },
+    "error": {
+      "cannot_connect": "Could not connect to the Bridge",
+      "invalid_pairing_code": "The pairing code is invalid or expired",
+      "no_devices": "The Bridge has not discovered any locations",
+      "invalid_location": "Select one of the available locations",
+      "invalid_bridge_url": "Enter the Bridge address as a local http(s) URL without a path"
+    },
+    "abort": {
+      "already_configured": "This SmartThings location is already configured",
+      "invalid_flow": "Restart setup and pair with the Bridge again"
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "SmartThings Web options",
+        "data_description": {"sync_rooms": "Enabled by default; a saved opt-out is preserved. When enabled, confirmed Advanced rooms replace existing device areas, including explicit room removal. Entity area overrides remain unchanged. When disabled, existing HA device areas are preserved."},
+        "data": {
+          "control_mode": "Control mode",
+          "sync_rooms": "Sync device areas with SmartThings rooms"
+        }
+      }
+    }
+  },
+  "issues": {
+    "samsung_login_required": {
+      "title": "SmartThings Web Bridge needs Samsung login",
+      "description": "Open the Bridge add-on and renew the Samsung web login session. Home Assistant only renews the local Bridge pairing token."
+    },
+    "location_not_found": {
+      "title": "SmartThings Web Bridge no longer reports this location",
+      "description": "The Bridge no longer reports the SmartThings location of this entry. Home Assistant kept the entry's devices and entities instead of deleting them. Check that the Bridge add-on is signed in to the Samsung account that owns this location. If the add-on was reinstalled or its data was reset, restore the add-on from a Home Assistant backup made before that, which brings back its device IDs. Without such a backup, delete this entry and add the location again."
+    }
+  },
+  "entity": {
+    "sensor": {
+      "hub_firmware": { "name": "Hub firmware" },
+      "vehicle_battery_level": { "name": "Vehicle battery" },
+      "vehicle_charging_remain_time": { "name": "Charging time remaining" },
+      "vehicle_charging_detail": { "name": "Charging detail" },
+      "vehicle_charging_state": { "name": "Charging state" },
+      "vehicle_engine_state": { "name": "Engine state" },
+      "vehicle_fuel_level": { "name": "Fuel level" },
+      "vehicle_odometer": { "name": "Odometer" },
+      "vehicle_range": { "name": "Remaining range" },
+      "vehicle_cabin_temperature": { "name": "Cabin temperature" },
+      "vehicle_hvac_speed": { "name": "Fan speed" },
+      "vehicle_make": { "name": "Make" },
+      "vehicle_model": { "name": "Model" },
+      "vehicle_trim": { "name": "Trim" },
+      "vehicle_year": { "name": "Year" },
+      "vehicle_color": { "name": "Color" },
+      "temperature": { "name": "Temperature" },
+      "humidity": { "name": "Humidity" },
+      "battery": { "name": "Battery" },
+      "power": { "name": "Power" },
+      "energy": { "name": "Energy" },
+      "voltage": { "name": "Voltage" },
+      "current": { "name": "Current" },
+      "illuminance": { "name": "Illuminance" },
+      "carbon_dioxide": { "name": "Carbon dioxide" },
+      "fine_dust": { "name": "PM2.5" },
+      "very_fine_dust": { "name": "PM1" },
+      "dust": { "name": "PM10" },
+      "rssi": { "name": "RSSI" },
+      "lqi": { "name": "LQI" },
+      "signal_metrics": { "name": "Received signal metrics" },
+      "air_quality": { "name": "Air quality" },
+      "atmospheric_pressure": { "name": "Atmospheric pressure" },
+      "filter_life_remaining": { "name": "Filter life remaining" },
+      "tvoc": { "name": "TVOC" },
+      "formaldehyde": { "name": "Formaldehyde" },
+      "odor": { "name": "Odor" },
+      "sound_pressure": { "name": "Sound pressure" },
+      "people": { "name": "People" },
+      "remaining_time": { "name": "Remaining time" },
+      "operation_time": { "name": "Operation time" },
+      "check_interval": { "name": "Check interval" },
+      "image_transfer_progress": { "name": "Image transfer progress" },
+      "capture_time": { "name": "Capture time" },
+      "clip": { "name": "Clip metadata" },
+      "image": { "name": "Image metadata" },
+      "stream": { "name": "Stream metadata" },
+      "supported_sound_types": { "name": "Supported sound types" },
+      "status": { "name": "Status" },
+      "health_status": { "name": "Health status" },
+      "device_status": { "name": "Device status" },
+      "value": { "name": "Value" }
+    },
+    "binary_sensor": {
+      "vehicle_front_left_door": { "name": "Front left door" },
+      "vehicle_front_right_door": { "name": "Front right door" },
+      "vehicle_rear_left_door": { "name": "Rear left door" },
+      "vehicle_rear_right_door": { "name": "Rear right door" },
+      "vehicle_lock_state": { "name": "Vehicle lock" },
+      "vehicle_front_left_window": { "name": "Front left window" },
+      "vehicle_front_right_window": { "name": "Front right window" },
+      "vehicle_rear_left_window": { "name": "Rear left window" },
+      "vehicle_rear_right_window": { "name": "Rear right window" },
+      "vehicle_warning_auxiliary_battery": { "name": "Auxiliary battery warning" },
+      "vehicle_warning_brake_fluid": { "name": "Brake fluid warning" },
+      "vehicle_warning_electric_vehicle_battery": { "name": "EV battery warning" },
+      "vehicle_warning_engine_oil": { "name": "Engine oil warning" },
+      "vehicle_warning_fuel": { "name": "Low fuel warning" },
+      "vehicle_warning_lamp_wire": { "name": "Lamp wire warning" },
+      "vehicle_warning_smart_key_battery": { "name": "Smart key battery warning" },
+      "vehicle_warning_tire_pressure_front_left": { "name": "Tire pressure front left" },
+      "vehicle_warning_tire_pressure_front_right": { "name": "Tire pressure front right" },
+      "vehicle_warning_tire_pressure_rear_left": { "name": "Tire pressure rear left" },
+      "vehicle_warning_tire_pressure_rear_right": { "name": "Tire pressure rear right" },
+      "vehicle_warning_washer_fluid": { "name": "Washer fluid warning" },
+      "vehicle_tire_pressure": { "name": "Tire pressure" },
+      "vehicle_driving": { "name": "Driving" },
+      "vehicle_charging_plug": { "name": "Charging plug" },
+      "vehicle_hvac": { "name": "Climate" },
+      "vehicle_defog": { "name": "Defog" },
+      "acceleration": { "name": "Acceleration" },
+      "contact": { "name": "Contact" },
+      "door": { "name": "Door" },
+      "filter_status": { "name": "Filter status" },
+      "motion": { "name": "Motion" },
+      "occupancy": { "name": "Occupancy" },
+      "moisture": { "name": "Moisture" },
+      "presence": { "name": "Presence" },
+      "sound": { "name": "Sound" },
+      "tamper": { "name": "Tamper" },
+      "gas": { "name": "Gas" },
+      "smoke": { "name": "Smoke" },
+      "carbon_monoxide": { "name": "Carbon monoxide" }
+    },
+    "lock": {
+      "door_lock": { "name": "Lock" },
+      "vehicle_door_lock": { "name": "Door lock" }
+    },
+    "switch": {
+      "vehicle_engine": { "name": "Engine" },
+      "vehicle_charging": { "name": "Charging" }
+    },
+    "button": {
+      "vehicle_hvac_remote_on": { "name": "Start climate" },
+      "vehicle_hvac_remote_off": { "name": "Stop climate" },
+      "refresh": { "name": "Refresh" },
+      "rule_run": { "name": "Run {rule}" },
+      "hub_ping": { "name": "Ping hub" },
+      "hub_reboot": { "name": "Reboot hub" },
+      "hub_zwave_repair": { "name": "Repair Z-Wave network" }
+    },
+    "select": {
+      "location_mode": { "name": "Location mode" }
+    },
+    "update": {
+      "firmware": { "name": "Firmware" }
+    },
+    "event": {
+      "button": { "name": "Button" }
+    }
+  }
+}

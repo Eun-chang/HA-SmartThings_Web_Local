@@ -1,0 +1,1502 @@
+diff --git a/smartthings_web/__init__.py b/smartthings_web/__init__.py
+index c4c7fa9..1ddbda9 100644
+--- a/smartthings_web/__init__.py
++++ b/smartthings_web/__init__.py
+@@ -40,6 +40,9 @@ from .const import (
+ from .command_controls import catalog_commands, command_suffix
+ from .entity import device_registry_fields
+ from .entity_id_ownership import EntityIdOwnership, EntityIdRecord
++from .cooker import cooker_suffixes
++from .local_settings import load_settings
++from .local_tv import owner_tv_extra_suffixes
+ from .models import (
+     BridgeInventory,
+     FIRMWARE_ATTRIBUTES,
+@@ -193,6 +196,10 @@ def _persist_canonical_bridge_url(
+ 
+ async def async_setup_entry(hass: HomeAssistant, entry: SmartThingsWebConfigEntry) -> bool:
+     """Set up one SmartThings Web location."""
++    try:
++        await hass.async_add_executor_job(load_settings, hass.config.path("smartthings_web_local.json"))
++    except (OSError, ValueError) as err:
++        raise ConfigEntryNotReady("Invalid SmartThings Web local configuration") from err
+     client = SmartThingsWebBridgeClient(
+         async_get_clientsession(hass),
+         entry.data[CONF_BRIDGE_URL],
+@@ -797,6 +804,8 @@ def _migrate_entity_registry(
+             expected_uids.add(f"{device.device_id}_firmware_update")
+         for state in occupancy_source_states(device):
+             expected_uids.add(f"{device.device_id}_{state.component}_occupancy")
++        for suffix in (*cooker_suffixes(device), *owner_tv_extra_suffixes(device)):
++            expected_uids.add(f"{device.device_id}_{suffix}")
+ 
+     stale_duplicate_rows: list[object] = []
+     removed_entity_ids: set[str] = set()
+diff --git a/smartthings_web/binary_sensor.py b/smartthings_web/binary_sensor.py
+index 11127af..2ea667c 100644
+--- a/smartthings_web/binary_sensor.py
++++ b/smartthings_web/binary_sensor.py
+@@ -10,7 +10,8 @@ from homeassistant.core import HomeAssistant
+ from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
+ 
+ from . import SmartThingsWebConfigEntry
+-from .entity import SmartThingsWebEntity, migrate_entity_original_name
++from .entity import SmartThingsWebDeviceEntity, SmartThingsWebEntity, migrate_entity_original_name
++from .cooker import COOKER_BINARY_NAMES, cooker_binding, cooker_binary_value
+ from .models import (
+     BridgeDevice,
+     BridgeState,
+@@ -152,6 +153,12 @@ async def async_setup_entry(
+                             name_override=name_override,
+                         )
+                     )
++            if cooker_binding(device):
++                for suffix, name in COOKER_BINARY_NAMES.items():
++                    unique_id = f"{device.device_id}_{suffix}"
++                    if unique_id not in known:
++                        known.add(unique_id)
++                        entities.append(SmartThingsWebCookerBinarySensor(runtime, device, suffix, name))
+             for state in occupancy_source_states(device):
+                 unique_id = f"{device.device_id}_{state.component}_occupancy"
+                 if unique_id not in known:
+@@ -213,6 +220,24 @@ class SmartThingsWebBinarySensor(SmartThingsWebEntity, BinarySensorEntity):
+         return str(state.value).lower() == self.description.on_value.lower()
+ 
+ 
++class SmartThingsWebCookerBinarySensor(SmartThingsWebDeviceEntity, BinarySensorEntity):
++    """Derived read-only rice cooker activity, subscribed to both source attributes."""
++
++    _attr_device_class = getattr(BinarySensorDeviceClass, "RUNNING", None)
++
++    def __init__(self, runtime, device, suffix, name):
++        super().__init__(runtime, device, suffix, name)
++        self.suffix = suffix
++
++    @property
++    def is_on(self) -> bool | None:
++        return cooker_binary_value(self.bridge_device, self.suffix)
++
++    @property
++    def available(self) -> bool:
++        return super().available and self.is_on is not None
++
++
+ class SmartThingsWebOccupancySensor(SmartThingsWebEntity, BinarySensorEntity):
+     """Read-only occupancy from an explicit state, falling back to current people count."""
+ 
+diff --git a/smartthings_web/cooker.py b/smartthings_web/cooker.py
+new file mode 100644
+index 0000000..930583d
+--- /dev/null
++++ b/smartthings_web/cooker.py
+@@ -0,0 +1,60 @@
++"""Read-only derived rice-cooker status from reported state and mode."""
++from __future__ import annotations
++from .models import BridgeDevice, BridgeState
++
++COOKER_BINARY_NAMES = {
++    "cooker_running": "작동 중",
++    "cooker_cooking": "취사 중",
++    "cooker_keep_warm": "보온 중",
++}
++COOKER_STATUS_SUFFIX = "cooker_operation_status"
++COOKER_LABELS = {
++    "cooking": "취사 중",
++    "keepWarm": "보온 중",
++    "reheating": "재가열 중",
++    "autoClean": "자동세척 중",
++    "soakInnerPot": "내솥 불림 중",
++}
++
++
++def cooker_binding(device: BridgeDevice | None) -> tuple[BridgeState, BridgeState] | None:
++    """Match the exact cooker attributes on one unambiguous component."""
++    if device is None:
++        return None
++    states = [item for item in device.states.values() if item.attribute == "cookerState"]
++    modes = [item for item in device.states.values() if item.attribute == "cookerMode"]
++    if len(states) != 1 or len(modes) != 1 or states[0].component != modes[0].component:
++        return None
++    return states[0], modes[0]
++
++
++def cooker_suffixes(device: BridgeDevice) -> tuple[str, ...]:
++    return (*COOKER_BINARY_NAMES, COOKER_STATUS_SUFFIX) if cooker_binding(device) else ()
++
++
++def cooker_binary_value(device: BridgeDevice | None, suffix: str) -> bool | None:
++    binding = cooker_binding(device)
++    if binding is None or suffix not in COOKER_BINARY_NAMES:
++        return None
++    state, mode = (item.value for item in binding)
++    if state == "ready":
++        return False
++    if state != "running":
++        return None
++    if suffix == "cooker_running":
++        return True
++    if not isinstance(mode, str) or mode not in COOKER_LABELS:
++        return None
++    return mode == ("cooking" if suffix == "cooker_cooking" else "keepWarm")
++
++
++def cooker_status(device: BridgeDevice | None) -> str | None:
++    binding = cooker_binding(device)
++    if binding is None:
++        return None
++    state, mode = (item.value for item in binding)
++    if state == "ready":
++        return "대기 중"
++    if state == "running" and isinstance(mode, str):
++        return COOKER_LABELS.get(mode)
++    return None
+diff --git a/smartthings_web/fan.py b/smartthings_web/fan.py
+index bd097c8..93a3eee 100644
+--- a/smartthings_web/fan.py
++++ b/smartthings_web/fan.py
+@@ -10,12 +10,16 @@ from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
+ from . import SmartThingsWebConfigEntry
+ from .bridge_client import BridgeClientError, bridge_error_message
+ from .entity import SmartThingsWebDeviceEntity
++from .local_fan import async_send_local_fan
+ from .models import (
+     BridgeControl,
+     BridgeDevice,
+     BridgeState,
+     SmartThingsWebRuntime,
+     is_fan_device,
++    LOCAL_FAN_TRANSPORT,
++    local_fan_speed_control,
++    local_fan_mode_control,
+     primary_state_attributes,
+     safe_observed_control,
+     token_values,
+@@ -60,12 +64,25 @@ class SmartThingsWebFan(SmartThingsWebDeviceEntity, FanEntity):
+         device = self.bridge_device
+         if device is None:
+             return None
++        control = local_fan_speed_control(device)
++        if control is not None:
++            if self.is_on is False:
++                return 0
++            speed = _state(device, "fanSpeed")
++            if type(speed) in (int, float) and 0 <= speed <= control.maximum:
++                return round(100 * speed / control.maximum)
++            return None
+         for attribute in ("fanSpeed", "percent", "level"):
+             state = _state(device, attribute)
+             if isinstance(state, (int, float)) and not isinstance(state, bool):
+                 return max(0, min(100, int(state)))
+         return None
+ 
++    @property
++    def speed_count(self) -> int:
++        control = local_fan_speed_control(self.bridge_device)
++        return int(control.maximum) if control is not None else 100
++
+     @property
+     def supported_features(self) -> FanEntityFeature:
+         """Expose only fan controls backed by pushed state or detail metadata."""
+@@ -123,6 +140,10 @@ class SmartThingsWebFan(SmartThingsWebDeviceEntity, FanEntity):
+         device = self.bridge_device
+         if device is None:
+             return None
++        local = local_fan_mode_control(device)
++        if local is not None:
++            value = _state(device, "mode")
++            return value if value in local.options else None
+         for attribute in ("airPurifierMode", "fanMode"):
+             value = _state(device, attribute)
+             if isinstance(value, str):
+@@ -153,6 +174,16 @@ class SmartThingsWebFan(SmartThingsWebDeviceEntity, FanEntity):
+         control = _speed_control(self.bridge_device)
+         if control is None or control.attribute is None:
+             raise HomeAssistantError("SmartThings Web fan has no observed speed control")
++        if control.transport == LOCAL_FAN_TRANSPORT:
++            if percentage == 0:
++                await self.async_turn_off()
++                return
++            if not 0 < percentage <= 100:
++                raise HomeAssistantError("Fan percentage must be between 0 and 100")
++            if self.is_on is False:
++                await self.async_turn_on()
++            await async_send_local_fan(self, control, max(1, round(percentage * control.maximum / 100)))
++            return
+         await self._async_command(
+             "setNumber", [percentage], attribute=control.attribute
+         )
+@@ -162,6 +193,9 @@ class SmartThingsWebFan(SmartThingsWebDeviceEntity, FanEntity):
+         control = _mode_control(self.bridge_device)
+         if control is None or control.attribute is None:
+             raise HomeAssistantError("SmartThings Web fan has no observed mode control")
++        if control.transport == LOCAL_FAN_TRANSPORT:
++            await async_send_local_fan(self, control, preset_mode)
++            return
+         await self._async_command(
+             "setFanMode", [preset_mode], attribute=control.attribute
+         )
+@@ -173,6 +207,13 @@ class SmartThingsWebFan(SmartThingsWebDeviceEntity, FanEntity):
+         **kwargs: object,
+     ) -> None:
+         """Turn on the fan-like device."""
++        local = local_fan_speed_control(self.bridge_device)
++        if local is not None and percentage is not None:
++            if percentage == 0:
++                await self.async_turn_off()
++                return
++            if not 0 < percentage <= 100:
++                raise HomeAssistantError("Fan percentage must be between 0 and 100")
+         switch_power = _has_switch_power(self.bridge_device)
+         if switch_power:
+             await self._async_command("on", [])
+@@ -185,7 +226,10 @@ class SmartThingsWebFan(SmartThingsWebDeviceEntity, FanEntity):
+                 "setFanMode", [mode], attribute=control.attribute
+             )
+         if percentage is not None:
+-            await self.async_set_percentage(percentage)
++            if local is not None:
++                await async_send_local_fan(self, local, max(1, round(percentage * local.maximum / 100)))
++            else:
++                await self.async_set_percentage(percentage)
+         if preset_mode is not None and switch_power:
+             await self.async_set_preset_mode(preset_mode)
+ 
+@@ -304,6 +348,9 @@ def _has_switch_power(device: BridgeDevice | None) -> bool:
+ 
+ 
+ def _speed_control(device: BridgeDevice | None) -> BridgeControl | None:
++    local = local_fan_speed_control(device)
++    if local is not None:
++        return local
+     if device is None:
+         return None
+     controls = [
+@@ -317,6 +364,9 @@ def _speed_control(device: BridgeDevice | None) -> BridgeControl | None:
+ 
+ 
+ def _mode_control(device: BridgeDevice | None) -> BridgeControl | None:
++    local = local_fan_mode_control(device)
++    if local is not None:
++        return local
+     if device is None:
+         return None
+     controls = [
+diff --git a/smartthings_web/local_fan.py b/smartthings_web/local_fan.py
+new file mode 100644
+index 0000000..684d3e0
+--- /dev/null
++++ b/smartthings_web/local_fan.py
+@@ -0,0 +1,38 @@
++"""Execute validated local fan catalog bindings without fabricated state."""
++from homeassistant.exceptions import HomeAssistantError
++from .local_settings import SETTINGS
++from .bridge_client import BridgeClientError, bridge_error_message
++
++
++async def async_send_local_fan(entity, control, value):
++    command = control.commands[0]
++    if command == "setFanSpeed":
++        if (type(value) not in (int, float) or not float(value).is_integer()
++                or not control.minimum <= value <= control.maximum):
++            raise HomeAssistantError("Fan speed is outside the verified range")
++        value = int(value)
++    elif command == "setMode":
++        if value not in control.options:
++            raise HomeAssistantError("Fan mode is not supported")
++    else:
++        raise HomeAssistantError("Unknown local fan command")
++    try:
++        await entity.runtime.client.async_execute_command(
++            target_type="device", target_id=entity.device_id,
++            component=control.component, capability=control.capability,
++            command=command, arguments=[value],
++            require_advanced=True, confirm=False,
++        )
++    except BridgeClientError as err:
++        # Existing, owner-configured virtual dimmer route; only on an explicit
++        # unsupported command, never after a timeout or uncertain execution.
++        if (str(err) == "unsupported_command" and command == "setFanSpeed"
++                and entity.device_id == SETTINGS.fan_fallback_device
++                and SETTINGS.fan_fallback_script
++                and entity.hass.services.has_service("script", SETTINGS.fan_fallback_script)):
++            await entity.hass.services.async_call(
++                "script", SETTINGS.fan_fallback_script,
++                {"requested_percentage": round(value * 100 / SETTINGS.fan_speeds[entity.device_id])}, blocking=True,
++            )
++            return
++        raise HomeAssistantError(bridge_error_message("fan command", err)) from err
+diff --git a/smartthings_web/local_settings.py b/smartthings_web/local_settings.py
+new file mode 100644
+index 0000000..e82c0fc
+--- /dev/null
++++ b/smartthings_web/local_settings.py
+@@ -0,0 +1,54 @@
++"""Optional machine-local settings; never distributed with personal values."""
++from dataclasses import dataclass, field, fields
++import json
++from pathlib import Path
++import re
++
++@dataclass
++class LocalSettings:
++    tv_device: str = ""
++    tv_component: str = ""
++    tv_input_capability: str = ""
++    tv_remote_capability: str = ""
++    tv_volume_capability: str = ""
++    tv_mute_capability: str = ""
++    tv_source_labels: dict[str, str] = field(default_factory=dict)
++    tv_source_arguments: dict[str, str] = field(default_factory=dict)
++    tv_tuner_label: str = ""
++    tv_tuner_entity: str = ""
++    fan_speeds: dict[str, int] = field(default_factory=dict)
++    fan_fallback_device: str = ""
++    fan_fallback_script: str = ""
++
++SETTINGS = LocalSettings()
++
++def configure(data):
++    if not isinstance(data, dict):
++        raise ValueError("Expected JSON object")
++    try:
++        candidate = LocalSettings(**data)
++    except TypeError:
++        raise ValueError("Unknown local setting") from None
++    for f in fields(candidate):
++        value = getattr(candidate, f.name)
++        if f.name == "fan_speeds":
++            if not isinstance(value, dict) or any(not re.fullmatch(r"dev_[0-9]+", k) or type(v) is not int or not 1 <= v <= 10 for k,v in value.items()):
++                raise ValueError("Invalid fan settings")
++        elif f.name in ("tv_source_labels", "tv_source_arguments"):
++            if not isinstance(value, dict) or any(not isinstance(k,str) or not isinstance(v,str) or not k or not v for k,v in value.items()):
++                raise ValueError("Invalid source settings")
++        elif not isinstance(value, str):
++            raise ValueError("Invalid string setting")
++    if candidate.tv_tuner_entity and (not re.fullmatch(r"media_player\.[a-z0-9_]+", candidate.tv_tuner_entity) or not candidate.tv_tuner_label):
++        raise ValueError("Invalid tuner entity")
++    if candidate.fan_fallback_script and (not re.fullmatch(r"[a-z0-9_]+", candidate.fan_fallback_script) or candidate.fan_fallback_device not in candidate.fan_speeds):
++        raise ValueError("Invalid fan fallback")
++    for f in fields(candidate):
++        setattr(SETTINGS, f.name, getattr(candidate, f.name))
++
++def load_settings(path):
++    try:
++        data = json.loads(Path(path).read_text(encoding="utf-8"))
++    except FileNotFoundError:
++        data = {}
++    configure(data)
+diff --git a/smartthings_web/local_tv.py b/smartthings_web/local_tv.py
+new file mode 100644
+index 0000000..07ea72a
+--- /dev/null
++++ b/smartthings_web/local_tv.py
+@@ -0,0 +1,128 @@
++"""Owner TV controls shared by native media player and device-page entities."""
++from __future__ import annotations
++
++from homeassistant.exceptions import HomeAssistantError
++
++from .bridge_client import BridgeClientError, bridge_error_message
++from .local_settings import SETTINGS
++from .models import BridgeCommandDescriptor, BridgeDevice
++
++
++
++def _owner_tv_input(device: BridgeDevice | None) -> BridgeCommandDescriptor | None:
++    """Use the catalog command paired with the observed inputSource state."""
++    if device is None or device.device_id != SETTINGS.tv_device:
++        return None
++    if (SETTINGS.tv_component, SETTINGS.tv_input_capability, "inputSource") not in device.states:
++        return None
++    matches = [
++        descriptor for descriptor in device.commands
++        if descriptor.component == SETTINGS.tv_component
++        and descriptor.capability == SETTINGS.tv_input_capability
++        and descriptor.command == "setInputSource"
++        and descriptor.transport == "advanced"
++        and len(descriptor.arguments) == 1
++        and descriptor.arguments[0].required
++        and not descriptor.arguments[0].sensitive
++        and descriptor.arguments[0].schema.get("type") == "string"
++    ]
++    return matches[0] if len(matches) == 1 else None
++
++
++TV_SOURCE_SUFFIX = "tv_input_source"
++_TV_REMOTE_KEYS = {"PLAY_BACK", "PLAY", "PAUSE"}
++
++
++def owner_tv_extra_suffixes(device: BridgeDevice) -> tuple[str, ...]:
++    # Preserve IDs during temporary incomplete discovery.
++    return (TV_SOURCE_SUFFIX,) if device.device_id == SETTINGS.tv_device else ()
++
++
++def owner_tv_source(device: BridgeDevice | None) -> str | None:
++    if device is None or device.device_id != SETTINGS.tv_device:
++        return None
++    state = device.states.get((SETTINGS.tv_component, SETTINGS.tv_input_capability, "inputSource"))
++    if state is not None and isinstance(state.value, str) and state.value:
++        return SETTINGS.tv_source_labels.get(state.value, state.value)
++    return None
++
++
++def owner_tv_source_options(device: BridgeDevice | None) -> list[str]:
++    return ([SETTINGS.tv_tuner_label] if SETTINGS.tv_tuner_entity else []) + list(SETTINGS.tv_source_arguments) if _owner_tv_input(device) is not None else []
++
++
++async def async_owner_tv_select_source(entity, source: str) -> None:
++    descriptor = _owner_tv_input(entity.bridge_device)
++    if descriptor is None:
++        raise HomeAssistantError("TV input command is unavailable")
++    # The generic execute_command service does not pass an attribute.
++    # For setInputSource the Bridge otherwise defaults to "switch"
++    # and rejects the request before sending it to the device.
++    # TV tuner selection was verified through the local Samsung integration.
++    if SETTINGS.tv_tuner_entity and source == SETTINGS.tv_tuner_label:
++        await entity.hass.services.async_call(
++            "media_player", "select_source",
++            {"entity_id": SETTINGS.tv_tuner_entity, "source": SETTINGS.tv_tuner_label}, blocking=True,
++        )
++        return
++    raw = SETTINGS.tv_source_arguments.get(source)
++    if raw is None:
++        raise HomeAssistantError("TV source is not configured")
++    enum = descriptor.arguments[0].schema.get("enum")
++    if enum is not None and raw not in enum:
++        raise HomeAssistantError("TV source is absent from the command catalog")
++    try:
++        await entity.runtime.client.async_execute_command(
++            target_type="device", target_id=entity.device_id,
++            component=descriptor.component, capability=descriptor.capability,
++            attribute="inputSource", command=descriptor.command,
++            arguments=[raw], require_advanced=True, confirm=False,
++        )
++    except BridgeClientError as err:
++        raise HomeAssistantError(bridge_error_message("TV input command", err)) from err
++
++
++def owner_tv_remote_key(device: BridgeDevice | None, key: str) -> BridgeCommandDescriptor | None:
++    """Match the exact remote-control catalog and restrict it to playback keys."""
++    if device is None or device.device_id != SETTINGS.tv_device or key not in _TV_REMOTE_KEYS:
++        return None
++    matches = [
++        d for d in device.commands
++        if (d.component, d.capability, d.command) == (SETTINGS.tv_component, SETTINGS.tv_remote_capability, "send")
++    ]
++    if len(matches) != 1:
++        return None
++    descriptor = matches[0]
++    if descriptor.transport != "advanced" or len(descriptor.arguments) != 2:
++        return None
++    if any(o.component == descriptor.component and o.capability == descriptor.capability
++           and o.command in (None, descriptor.command) for o in device.command_omissions):
++        return None
++    value, state = descriptor.arguments
++    if (value.name != "keyValue" or not value.required or value.sensitive
++            or value.schema.get("type") != "string"
++            or not isinstance(value.schema.get("enum"), list)
++            or key not in value.schema["enum"]
++            or state.name != "keyState" or state.sensitive
++            or state.schema.get("type") != "string"
++            or not isinstance(state.schema.get("enum"), list)
++            or "PRESS_AND_RELEASED" not in state.schema["enum"]):
++        return None
++    return descriptor
++
++
++async def async_owner_tv_remote_key(entity, key: str) -> None:
++    descriptor = owner_tv_remote_key(entity.bridge_device, key)
++    if descriptor is None:
++        raise HomeAssistantError("TV playback remote command is unavailable")
++    # Match the user's verified execute_command call exactly: no state attribute,
++    # no state comparison, no optimistic playback state and no duplicate retry.
++    try:
++        await entity.runtime.client.async_execute_command(
++            target_type="device", target_id=entity.device_id,
++            component=descriptor.component, capability=descriptor.capability,
++            command="send", arguments=[key, "PRESS_AND_RELEASED"],
++            require_advanced=True, confirm=False,
++        )
++    except BridgeClientError as err:
++        raise HomeAssistantError(bridge_error_message("TV playback command", err)) from err
+diff --git a/smartthings_web/media_player.py b/smartthings_web/media_player.py
+index f29caea..f9ff4f2 100644
+--- a/smartthings_web/media_player.py
++++ b/smartthings_web/media_player.py
+@@ -4,7 +4,7 @@ from __future__ import annotations
+ 
+ from datetime import datetime
+ 
+-from homeassistant.components.media_player import MediaPlayerEntity, MediaPlayerEntityFeature
++from homeassistant.components.media_player import MediaPlayerDeviceClass, MediaPlayerEntity, MediaPlayerEntityFeature
+ from homeassistant.const import STATE_IDLE, STATE_OFF, STATE_PAUSED, STATE_PLAYING
+ from homeassistant.core import HomeAssistant
+ from homeassistant.exceptions import HomeAssistantError
+@@ -13,6 +13,13 @@ from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
+ from . import SmartThingsWebConfigEntry
+ from .bridge_client import BridgeClientError, bridge_error_message
+ from .entity import SmartThingsWebDeviceEntity
++from .command_controls import catalog_commands
++from .local_settings import SETTINGS
++from .local_tv import (
++    _owner_tv_input,
++    owner_tv_source, owner_tv_source_options, async_owner_tv_select_source,
++    owner_tv_remote_key, async_owner_tv_remote_key,
++)
+ from .models import (
+     BridgeCommandDescriptor,
+     BridgeControl,
+@@ -25,6 +32,43 @@ from .models import (
+ )
+ 
+ 
++# Exact device/capability observed in the owner's Advanced command catalog.
++_TV_AUDIO_COMMANDS = {
++    "setVolume": ("tv_volume_capability", "volume", "integer"),
++    "volumeUp": ("tv_volume_capability", "volume", None),
++    "volumeDown": ("tv_volume_capability", "volume", None),
++}
++
++
++def _owner_tv_audio(device: BridgeDevice | None, command: str) -> BridgeCommandDescriptor | None:
++    """Enable only exact, observed TV audio commands with the expected argument shape."""
++    if device is None or device.device_id != SETTINGS.tv_device or command not in _TV_AUDIO_COMMANDS:
++        return None
++    capability_key, attribute, arg_type = _TV_AUDIO_COMMANDS[command]
++    capability = getattr(SETTINGS, capability_key)
++    if (SETTINGS.tv_component, capability, attribute) not in device.states:
++        return None
++    matches = [d for d in device.commands if d.component == SETTINGS.tv_component
++        and d.capability == capability and d.command == command and d.transport == "advanced"
++        and ((arg_type is None and not d.arguments) or (arg_type is not None
++            and len(d.arguments) == 1 and d.arguments[0].required
++            and not d.arguments[0].sensitive and d.arguments[0].schema.get("type") == arg_type))]
++    return matches[0] if len(matches) == 1 else None
++
++
++def _owner_tv_set_mute(device: BridgeDevice | None) -> BridgeCommandDescriptor | None:
++    """Use the same validated catalog descriptor as the working setMute select."""
++    if device is None or device.device_id != SETTINGS.tv_device:
++        return None
++    matches = [
++        d for d in catalog_commands(device, "select")
++        if (d.component, d.capability, d.command)
++        == (SETTINGS.tv_component, SETTINGS.tv_mute_capability, "setMute")
++        and {"muted", "unmuted"}.issubset(d.arguments[0].schema["enum"])
++    ]
++    return matches[0] if len(matches) == 1 else None
++
++
+ async def async_setup_entry(
+     hass: HomeAssistant,
+     entry: SmartThingsWebConfigEntry,
+@@ -56,6 +100,10 @@ class SmartThingsWebMediaPlayer(SmartThingsWebDeviceEntity, MediaPlayerEntity):
+     def __init__(self, runtime: SmartThingsWebRuntime, device: BridgeDevice) -> None:
+         super().__init__(runtime, device, "media_player", None)
+ 
++    @property
++    def device_class(self) -> MediaPlayerDeviceClass | None:
++        return MediaPlayerDeviceClass.TV if self.device_id == SETTINGS.tv_device else None
++
+     @property
+     def state(self) -> str | None:
+         """Return current playback state."""
+@@ -63,6 +111,9 @@ class SmartThingsWebMediaPlayer(SmartThingsWebDeviceEntity, MediaPlayerEntity):
+         switch = _string_state(self.bridge_device, "switch")
+         if switch == "off":
+             return STATE_OFF
++        # The owner's TV reports power independently of playback (HDMI).
++        if switch == "on" and getattr(self.bridge_device, "device_id", None) == SETTINGS.tv_device:
++            return "on"
+         return {
+             "playing": STATE_PLAYING,
+             "fast forwarding": STATE_PLAYING,
+@@ -79,9 +130,9 @@ class SmartThingsWebMediaPlayer(SmartThingsWebDeviceEntity, MediaPlayerEntity):
+         features = MediaPlayerEntityFeature(0)
+         if _control_for(device, "on") is not None and _control_for(device, "off") is not None:
+             features |= MediaPlayerEntityFeature.TURN_ON | MediaPlayerEntityFeature.TURN_OFF
+-        if _control_for(device, "play") is not None:
++        if owner_tv_remote_key(device, "PLAY") is not None or _control_for(device, "play") is not None:
+             features |= MediaPlayerEntityFeature.PLAY
+-        if _control_for(device, "pause") is not None:
++        if owner_tv_remote_key(device, "PAUSE") is not None or _control_for(device, "pause") is not None:
+             features |= MediaPlayerEntityFeature.PAUSE
+         if _control_for(device, "stop") is not None:
+             features |= MediaPlayerEntityFeature.STOP
+@@ -89,10 +140,15 @@ class SmartThingsWebMediaPlayer(SmartThingsWebDeviceEntity, MediaPlayerEntity):
+             features |= MediaPlayerEntityFeature.NEXT_TRACK
+         if _has_preferred_command(device, "previousTrack", "rewind"):
+             features |= MediaPlayerEntityFeature.PREVIOUS_TRACK
+-        if _control_for(device, "setVolume") is not None:
++        if _owner_tv_audio(device, "setVolume") is not None or _control_for(device, "setVolume") is not None:
+             features |= MediaPlayerEntityFeature.VOLUME_SET
+-        if _control_for(device, "mute") is not None and _control_for(device, "unmute") is not None:
++        if self.device_id == SETTINGS.tv_device:
++            if _owner_tv_set_mute(device) is not None:
++                features |= MediaPlayerEntityFeature.VOLUME_MUTE
++        elif all(_control_for(device, c) is not None for c in ("mute", "unmute")):
+             features |= MediaPlayerEntityFeature.VOLUME_MUTE
++        if all(_owner_tv_audio(device, c) is not None for c in ("volumeUp", "volumeDown")):
++            features |= MediaPlayerEntityFeature.VOLUME_STEP
+         if (
+             _control_for(device, "playTrackAndResume") is not None
+             or _audio_notification_command(device) is not None
+@@ -105,7 +161,7 @@ class SmartThingsWebMediaPlayer(SmartThingsWebDeviceEntity, MediaPlayerEntity):
+             "SHUFFLE_SET", _control_for(device, "setShuffle") is not None
+         )
+         features |= _feature_if_available(
+-            "SELECT_SOURCE", _control_for(device, "setInputSource") is not None
++            "SELECT_SOURCE", _owner_tv_input(device) is not None or _control_for(device, "setInputSource") is not None
+         )
+         return features
+ 
+@@ -118,7 +174,19 @@ class SmartThingsWebMediaPlayer(SmartThingsWebDeviceEntity, MediaPlayerEntity):
+     @property
+     def is_volume_muted(self) -> bool | None:
+         """Return current mute state."""
+-        value = _string_state(self.bridge_device, "mute")
++        device = self.bridge_device
++        if device is not None and device.device_id == SETTINGS.tv_device:
++            # Prefer the state from the exact capability used by setMute.
++            state = device.states.get((SETTINGS.tv_component, SETTINGS.tv_mute_capability, "mute"))
++            value = state.value if state is not None else _string_state(device, "mute")
++            if not isinstance(value, str):
++                return None
++            if value.lower() in {"muted", "mute", "on", "true"}:
++                return True
++            if value.lower() in {"unmuted", "unmute", "off", "false"}:
++                return False
++            return None
++        value = _string_state(device, "mute")
+         if value is None:
+             return None
+         return value.lower() in {"muted", "mute", "on", "true"}
+@@ -261,6 +329,9 @@ class SmartThingsWebMediaPlayer(SmartThingsWebDeviceEntity, MediaPlayerEntity):
+     @property
+     def source(self) -> str | None:
+         """Return current media source when supplied by SmartThings."""
++        device = self.bridge_device
++        if device is not None and device.device_id == SETTINGS.tv_device:
++            return owner_tv_source(device)
+         value = _media_value(
+             self.bridge_device,
+             (
+@@ -275,6 +346,8 @@ class SmartThingsWebMediaPlayer(SmartThingsWebDeviceEntity, MediaPlayerEntity):
+     @property
+     def source_list(self) -> list[str] | None:
+         """Return supported source names when supplied by SmartThings."""
++        if _owner_tv_input(self.bridge_device) is not None:
++            return owner_tv_source_options(self.bridge_device)
+         values = _media_value(
+             self.bridge_device,
+             (
+@@ -353,11 +426,26 @@ class SmartThingsWebMediaPlayer(SmartThingsWebDeviceEntity, MediaPlayerEntity):
+         await self._async_command("off", [])
+ 
+     async def async_media_play(self) -> None:
++        if owner_tv_remote_key(self.bridge_device, "PLAY") is not None:
++            await async_owner_tv_remote_key(self, "PLAY")
++            return
+         await self._async_command("play", [])
+ 
+     async def async_media_pause(self) -> None:
++        if owner_tv_remote_key(self.bridge_device, "PAUSE") is not None:
++            await async_owner_tv_remote_key(self, "PAUSE")
++            return
+         await self._async_command("pause", [])
+ 
++    async def async_media_play_pause(self) -> None:
++        """Send the verified toggle, independent of the TV's power-only state."""
++        if owner_tv_remote_key(self.bridge_device, "PLAY_BACK") is not None:
++            await async_owner_tv_remote_key(self, "PLAY_BACK")
++            return
++        if self.device_id == SETTINGS.tv_device:
++            raise HomeAssistantError("TV play/pause toggle is unavailable")
++        await super().async_media_play_pause()
++
+     async def async_media_stop(self) -> None:
+         await self._async_command("stop", [])
+ 
+@@ -374,7 +462,36 @@ class SmartThingsWebMediaPlayer(SmartThingsWebDeviceEntity, MediaPlayerEntity):
+     async def async_set_volume_level(self, volume: float) -> None:
+         await self._async_command("setVolume", [round(max(0.0, min(1.0, volume)) * 100)])
+ 
++    async def async_volume_up(self) -> None:
++        if _owner_tv_audio(self.bridge_device, "volumeUp") is not None:
++            await self._async_command("volumeUp", [])
++        else:
++            await super().async_volume_up()
++
++    async def async_volume_down(self) -> None:
++        if _owner_tv_audio(self.bridge_device, "volumeDown") is not None:
++            await self._async_command("volumeDown", [])
++        else:
++            await super().async_volume_down()
++
+     async def async_mute_volume(self, mute: bool) -> None:
++        if self.device_id == SETTINGS.tv_device:
++            descriptor = _owner_tv_set_mute(self.bridge_device)
++            if descriptor is None:
++                raise HomeAssistantError("TV setMute command is unavailable")
++            # Match the tested command-only dropdown: no attribute override and
++            # receipt-only dispatch. State must still come from device events.
++            try:
++                await self.runtime.client.async_execute_command(
++                    target_type="device", target_id=self.device_id,
++                    component=descriptor.component, capability=descriptor.capability,
++                    command=descriptor.command,
++                    arguments=["muted" if mute else "unmuted"],
++                    require_advanced=True, confirm=False,
++                )
++            except BridgeClientError as err:
++                raise HomeAssistantError(bridge_error_message("TV mute command", err)) from err
++            return
+         await self._async_command("mute" if mute else "unmute", [])
+ 
+     async def async_play_media(self, media_type: str, media_id: str, **kwargs: object) -> None:
+@@ -442,9 +559,27 @@ class SmartThingsWebMediaPlayer(SmartThingsWebDeviceEntity, MediaPlayerEntity):
+ 
+     async def async_select_source(self, source: str) -> None:
+         """Select a media source through an observed SmartThings control."""
++        descriptor = _owner_tv_input(self.bridge_device)
++        if descriptor is not None:
++            await async_owner_tv_select_source(self, source)
++            return
+         await self._async_command("setInputSource", [source])
+ 
+     async def _async_command(self, command: str, arguments: list[object]) -> None:
++        descriptor = _owner_tv_audio(self.bridge_device, command)
++        if descriptor is not None:
++            # Unlike the generic service, explicitly target the audio state attribute.
++            # Bridge validates the catalog and arguments; actual events report state.
++            try:
++                await self.runtime.client.async_execute_command(
++                    target_type="device", target_id=self.device_id,
++                    component=descriptor.component, capability=descriptor.capability,
++                    attribute=_TV_AUDIO_COMMANDS[command][1], command=command,
++                    arguments=arguments, require_advanced=True, confirm=False,
++                )
++            except BridgeClientError as err:
++                raise HomeAssistantError(bridge_error_message("TV audio command", err)) from err
++            return
+         control = _control_for(self.bridge_device, command)
+         if control is None:
+             raise HomeAssistantError(
+diff --git a/smartthings_web/models.py b/smartthings_web/models.py
+index 26c065c..2d92b1a 100644
+--- a/smartthings_web/models.py
++++ b/smartthings_web/models.py
+@@ -15,6 +15,11 @@ from typing import Any, Literal
+ from urllib.parse import urlparse
+ 
+ 
++if __package__:
++    from .local_settings import SETTINGS
++else:
++    from local_settings import SETTINGS
++
+ _LOGGER = logging.getLogger(__name__)
+ 
+ # One broken entity can fail on every push; its traceback is needed once, not each time.
+@@ -1879,13 +1884,82 @@ def is_climate_device(device: BridgeDevice) -> bool:
+     )
+ 
+ 
++# Local overrides for the three devices whose ranges were verified by the owner.
++
++LOCAL_FAN_TRANSPORT = "local_fan_catalog"
++_LOCAL_VENT_MODES = ("ventilation", "dryCooling", "dehumidifyCooling", "auto")
++
++
++def _local_fan_binding(device, attribute, command, schema_type):
++    if device is None or device.device_id not in SETTINGS.fan_speeds:
++        return None
++    matches = [
++        (state, descriptor)
++        for state in device.states.values() if state.attribute == attribute
++        for descriptor in device.commands
++        if descriptor.component == state.component
++        and descriptor.capability == state.capability
++        and descriptor.command == command
++        and descriptor.transport == "advanced"
++        and len(descriptor.arguments) == 1
++        and descriptor.arguments[0].required
++        and not descriptor.arguments[0].sensitive
++        and descriptor.arguments[0].schema.get("type") == schema_type
++    ]
++    return matches[0] if len(matches) == 1 else None
++
++
++def local_fan_speed_control(device: BridgeDevice | None) -> BridgeControl | None:
++    binding = _local_fan_binding(device, "fanSpeed", "setFanSpeed", "integer")
++    if binding is None:
++        return None
++    state, descriptor = binding
++    maximum = SETTINGS.fan_speeds[device.device_id]
++    schema = descriptor.arguments[0].schema
++    if schema.get("minimum", 0) > 0 or schema.get("maximum", maximum) < maximum:
++        return None
++    return BridgeControl(
++        "local_fan_speed", "slider", "Fan speed",
++        state.component, state.capability, state.attribute,
++        commands=("setFanSpeed",), minimum=0, maximum=maximum, step=1,
++        transport=LOCAL_FAN_TRANSPORT,
++    )
++
++
++def local_fan_mode_control(device: BridgeDevice | None) -> BridgeControl | None:
++    if device is None or SETTINGS.fan_speeds.get(device.device_id) != 3:
++        return None
++    binding = _local_fan_binding(device, "mode", "setMode", "string")
++    if binding is None:
++        return None
++    state, descriptor = binding
++    supported = device.states.get((state.component, state.capability, "supportedModes"))
++    if supported is None or not isinstance(supported.value, (list, tuple)):
++        return None
++    options = tuple(mode for mode in _LOCAL_VENT_MODES if mode in supported.value)
++    allowed = descriptor.arguments[0].schema.get("enum")
++    if allowed is not None:
++        options = tuple(mode for mode in options if mode in allowed)
++    if not options:
++        return None
++    return BridgeControl(
++        "local_vent_mode", "enumerated", "Mode",
++        state.component, state.capability, state.attribute,
++        commands=("setMode",), options=options, transport=LOCAL_FAN_TRANSPORT,
++    )
++
++
+ def number_controls(device: BridgeDevice) -> list[BridgeControl]:
+     """Return slider controls discovered from detail swatches."""
+-    return [
++    local = local_fan_speed_control(device)
++    return ([local] if local is not None else []) + [
+         control
+         for control in device.controls.values()
+         if control.kind == "slider"
+         and control.attribute is not None
++        and not (local is not None and control.attribute == local.attribute
++                 and control.component in (None, local.component)
++                 and control.capability in (None, local.capability))
+         and (
+             (control.minimum is not None and control.maximum is not None)
+             or _slider_has_numeric_state(device, control)
+@@ -2283,11 +2357,15 @@ def door_lock_command(
+ 
+ def select_controls(device: BridgeDevice) -> list[BridgeControl]:
+     """Return observed enumerated controls with explicit options."""
+-    return [
++    local = local_fan_mode_control(device)
++    return ([local] if local is not None else []) + [
+         control
+         for control in device.controls.values()
+         if control.kind == "enumerated"
+         and bool(control.options)
++        and not (local is not None and control.attribute == local.attribute
++                 and control.component in (None, local.component)
++                 and control.capability in (None, local.capability))
+         and control.attribute not in SELECT_PRIMARY_DOMAIN_ATTRIBUTES
+         and safe_observed_control(control)
+     ]
+diff --git a/smartthings_web/number.py b/smartthings_web/number.py
+index f49e9d3..f2fd0a4 100644
+--- a/smartthings_web/number.py
++++ b/smartthings_web/number.py
+@@ -14,6 +14,7 @@ from . import SmartThingsWebConfigEntry
+ from .command_controls import CatalogCommandEntityMixin, catalog_commands, command_suffix
+ from .bridge_client import BridgeClientError, bridge_error_message
+ from .entity import SmartThingsWebDeviceEntity
++from .local_fan import async_send_local_fan
+ from .models import (
+     BridgeControl,
+     BridgeDevice,
+@@ -22,6 +23,8 @@ from .models import (
+     control_label,
+     entity_unique_id,
+     number_controls,
++    LOCAL_FAN_TRANSPORT,
++    local_fan_speed_control,
+     numeric_range_for,
+     safe_observed_control,
+ )
+@@ -141,6 +144,9 @@ class SmartThingsWebNumber(SmartThingsWebDeviceEntity, NumberEntity):
+         control = self._current_control
+         if control is None:
+             raise HomeAssistantError("SmartThings Web number has no observed slider control")
++        if control.transport == LOCAL_FAN_TRANSPORT:
++            await async_send_local_fan(self, control, value)
++            return
+         try:
+             await self.runtime.client.async_execute_command(
+                 target_type="device",
+@@ -170,6 +176,8 @@ class SmartThingsWebNumber(SmartThingsWebDeviceEntity, NumberEntity):
+         device = self.bridge_device
+         if device is None or self.control is None:
+             return None
++        if self.control.transport == LOCAL_FAN_TRANSPORT:
++            return local_fan_speed_control(device)
+         control = device.controls.get(self.control.control_id)
+         original = self.control
+         state_key = self.state_key
+diff --git a/smartthings_web/select.py b/smartthings_web/select.py
+index 13de382..85e3c20 100644
+--- a/smartthings_web/select.py
++++ b/smartthings_web/select.py
+@@ -12,6 +12,11 @@ from . import SmartThingsWebConfigEntry
+ from .command_controls import CatalogCommandEntityMixin, catalog_commands, command_suffix
+ from .bridge_client import BridgeClientError, bridge_error_message
+ from .entity import SmartThingsWebDeviceEntity
++from .local_fan import async_send_local_fan
++from .local_tv import (
++    TV_SOURCE_SUFFIX, owner_tv_source, owner_tv_source_options,
++    async_owner_tv_select_source,
++)
+ from .models import (
+     BridgeControl,
+     BridgeDevice,
+@@ -19,6 +24,8 @@ from .models import (
+     control_label,
+     safe_observed_control,
+     select_controls,
++    LOCAL_FAN_TRANSPORT,
++    local_fan_mode_control,
+ )
+ 
+ 
+@@ -36,6 +43,11 @@ async def async_setup_entry(
+         for device in runtime.inventory.devices.values():
+             if device.location_id != runtime.location_id:
+                 continue
++            if owner_tv_source_options(device):
++                unique_id = f"{device.device_id}_{TV_SOURCE_SUFFIX}"
++                if unique_id not in known:
++                    known.add(unique_id)
++                    entities.append(SmartThingsWebTVSourceSelect(runtime, device))
+             for control in select_controls(device):
+                 unique_id = f"{device.device_id}_select_{control.control_id}"
+                 if unique_id in known:
+@@ -111,6 +123,9 @@ class SmartThingsWebSelect(SmartThingsWebDeviceEntity, SelectEntity):
+         control = self._current_control
+         if control is None:
+             raise HomeAssistantError("SmartThings Web select control is unavailable")
++        if control.transport == LOCAL_FAN_TRANSPORT:
++            await async_send_local_fan(self, control, option)
++            return
+         try:
+             await self.runtime.client.async_execute_command(
+                 target_type="device",
+@@ -131,6 +146,8 @@ class SmartThingsWebSelect(SmartThingsWebDeviceEntity, SelectEntity):
+         device = self.bridge_device
+         if device is None:
+             return None
++        if self.control.transport == LOCAL_FAN_TRANSPORT:
++            return local_fan_mode_control(device)
+         control = device.controls.get(self.control.control_id)
+         return (
+             control
+@@ -163,3 +180,30 @@ class SmartThingsWebCommandSelect(CatalogCommandEntityMixin, SmartThingsWebDevic
+ 
+ class SmartThingsWebLocationModeSelect(LocationModeSelectLogic, SelectEntity):
+     """SmartThings location mode (Home, Away, Night...)."""
++
++
++class SmartThingsWebTVSourceSelect(SmartThingsWebDeviceEntity, SelectEntity):
++    """Expose the existing native TV source routing on the same device page."""
++
++    def __init__(self, runtime, device):
++        super().__init__(runtime, device, TV_SOURCE_SUFFIX, "외부입력")
++        self._attr_entity_picture = None
++        self._attr_icon = "mdi:video-input-hdmi"
++
++    @property
++    def available(self) -> bool:
++        return super().available and bool(self.options)
++
++    @property
++    def options(self) -> list[str]:
++        return owner_tv_source_options(self.bridge_device)
++
++    @property
++    def current_option(self) -> str | None:
++        source = owner_tv_source(self.bridge_device)
++        return source if source in self.options else None
++
++    async def async_select_option(self, option: str) -> None:
++        if not self.available or option not in self.options:
++            raise HomeAssistantError("TV source option is unavailable")
++        await async_owner_tv_select_source(self, option)
+diff --git a/smartthings_web/sensor.py b/smartthings_web/sensor.py
+index 4a22342..85e17d1 100644
+--- a/smartthings_web/sensor.py
++++ b/smartthings_web/sensor.py
+@@ -24,6 +24,7 @@ from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
+ from . import SmartThingsWebConfigEntry
+ from .entity import SmartThingsWebDeviceEntity, SmartThingsWebEntity, device_icon_for, migrate_entity_original_name
+ from .hub import hub_attributes, hub_info
++from .cooker import COOKER_STATUS_SUFFIX, cooker_binding, cooker_status
+ from .models import (
+     BridgeDevice,
+     BridgeState,
+@@ -289,6 +290,9 @@ async def async_setup_entry(
+                             name_override=name_override,
+                         )
+                     )
++            if cooker_binding(device) and f"{device.device_id}_{COOKER_STATUS_SUFFIX}" not in known:
++                known.add(f"{device.device_id}_{COOKER_STATUS_SUFFIX}")
++                entities.append(SmartThingsWebCookerStatusSensor(runtime, device))
+             if hub_info(device) is not None and f"{device.device_id}_hub_firmware" not in known:
+                 known.add(f"{device.device_id}_hub_firmware")
+                 entities.append(SmartThingsWebHubFirmwareSensor(runtime, device))
+@@ -308,6 +312,21 @@ async def async_setup_entry(
+         async_add_entities(initial[start : start + _INITIAL_ADD_BATCH_SIZE])
+ 
+ 
++class SmartThingsWebCookerStatusSensor(SmartThingsWebDeviceEntity, SensorEntity):
++    """Human-readable status, without changing raw cookerMode/cookerState sensors."""
++
++    def __init__(self, runtime, device):
++        super().__init__(runtime, device, COOKER_STATUS_SUFFIX, "작동 상태")
++
++    @property
++    def native_value(self) -> str | None:
++        return cooker_status(self.bridge_device)
++
++    @property
++    def available(self) -> bool:
++        return super().available and self.native_value is not None
++
++
+ class SmartThingsWebSensor(SmartThingsWebEntity, SensorEntity):
+     """One pushed SmartThings scalar state."""
+ 
+diff --git a/smartthings_web/tests/test_binary_sensor.py b/smartthings_web/tests/test_binary_sensor.py
+index 1e7e4e2..c026d7d 100644
+--- a/smartthings_web/tests/test_binary_sensor.py
++++ b/smartthings_web/tests/test_binary_sensor.py
+@@ -87,6 +87,24 @@ class SmartThingsWebEntity:
+         return device.states.get(self.state_key) if device else None
+ 
+ 
++class SmartThingsWebDeviceEntity:
++    def __init__(self, runtime, device, suffix, name):
++        self.runtime = runtime
++        self.device_id = device.device_id
++        self._attr_unique_id = f"{self.device_id}_{suffix}"
++        self._attr_name = name
++
++    @property
++    def bridge_device(self):
++        return self.runtime.inventory.devices.get(self.device_id)
++
++    @property
++    def available(self):
++        device = self.bridge_device
++        return device is not None and device.online
++
++
++entity_module.SmartThingsWebDeviceEntity = SmartThingsWebDeviceEntity
+ entity_module.SmartThingsWebEntity = SmartThingsWebEntity  # type: ignore[attr-defined]
+ entity_module.device_info_for = lambda *_args, **_kwargs: {}  # type: ignore[attr-defined]
+ entity_module.migrate_entity_original_name = lambda *_args, **_kwargs: None  # type: ignore[attr-defined]
+@@ -109,6 +127,44 @@ from smartthings_web.models import (  # noqa: E402
+ class SmartThingsWebBinarySensorTests(unittest.TestCase):
+     """Keep duplicate binary state rows distinguishable."""
+ 
++    def test_cooker_activity_without_stale_mode_false_positive(self):
++        from smartthings_web.binary_sensor import SmartThingsWebCookerBinarySensor
++        from smartthings_web.cooker import cooker_status, cooker_suffixes
++        state = BridgeState("main", "cooker", "cookerState", "ready", None, None)
++        mode = BridgeState("main", "cooker", "cookerMode", "cooking", None, None)
++        device = BridgeDevice("dev_001", "loc_001", None, "Rice Cooker", None, True,
++            states={state.key: state, mode.key: mode})
++        runtime = SmartThingsWebRuntime(object(), "loc_001", BridgeInventory(
++            1, True, "test", "5", {}, {}, {device.device_id: device}))
++        self.assertEqual(len(cooker_suffixes(device)), 4)
++        entities = [SmartThingsWebCookerBinarySensor(runtime, device, suffix, suffix)
++                    for suffix in ("cooker_running", "cooker_cooking", "cooker_keep_warm")]
++        def check(expected, label):
++            self.assertEqual([item.is_on for item in entities], expected)
++            self.assertEqual(cooker_status(device), label)
++        check([False, False, False], "대기 중")
++        state.value = "running"
++        check([True, True, False], "취사 중")
++        mode.value = "keepWarm"
++        check([True, False, True], "보온 중")
++        for token, label in (("reheating", "재가열 중"), ("autoClean", "자동세척 중"),
++                             ("soakInnerPot", "내솥 불림 중")):
++            mode.value = token
++            check([True, False, False], label)
++        mode.value = None
++        check([True, None, None], None)
++        self.assertFalse(entities[1].available)
++        state.value = "unknown"
++        check([None, None, None], None)
++        self.assertFalse(entities[0].available)
++        state.value = "ready"
++        check([False, False, False], "대기 중")
++        device.online = False
++        self.assertFalse(entities[0].available)
++        device.states.pop(mode.key)
++        self.assertEqual(cooker_suffixes(device), ())
++        self.assertFalse(entities[0].available)
++
+     def test_explicit_duplicate_name_overrides_translation_key(self) -> None:
+         state = BridgeState(
+             "room_a",
+diff --git a/smartthings_web/tests/test_catalog_command_controls.py b/smartthings_web/tests/test_catalog_command_controls.py
+index 7f5ecce..e997709 100644
+--- a/smartthings_web/tests/test_catalog_command_controls.py
++++ b/smartthings_web/tests/test_catalog_command_controls.py
+@@ -68,6 +68,8 @@ def isolated_suite() -> None:
+     entity.set_initial_entity_id = lambda *_args: None
+     sys.modules[entity.__name__] = entity
+ 
++    from smartthings_web.local_settings import configure
++    configure({'tv_device': 'dev_1110001', 'tv_component': 'identifier_example_component', 'tv_input_capability': 'identifier_example_input', 'tv_remote_capability': 'identifier_example_remote', 'tv_volume_capability': 'identifier_example_volume', 'tv_mute_capability': 'identifier_example_mute', 'tv_source_labels': {'HDMI1': 'Apple TV', 'HDMI4': 'Nintendo', 'digitalTv': 'TV', 'TV': 'TV'}, 'tv_source_arguments': {'Apple TV': 'HDMI1', 'Nintendo': 'HDMI4'}, 'tv_tuner_label': 'TV', 'tv_tuner_entity': 'media_player.example_tuner', 'fan_speeds': {'dev_2220001': 3, 'dev_2220002': 3, 'dev_2220003': 5}, 'fan_fallback_device': 'dev_2220003', 'fan_fallback_script': 'example_fan_speed'})
+     from smartthings_web.models import (
+         BridgeCommandArgument, BridgeCommandDescriptor, BridgeCommandOmission,
+         BridgeControl, BridgeDevice, BridgeState,
+@@ -211,6 +213,52 @@ def isolated_suite() -> None:
+                 listener()
+             self.assertEqual(len(added), 5)
+             self.assertEqual(len({item._attr_unique_id for item in added}), 5)
++        def test_owner_tv_device_page_controls_discovery_and_dispatch(self):
++            from smartthings_web.local_tv import owner_tv_extra_suffixes
++            from smartthings_web.select import SmartThingsWebTVSourceSelect
++            tv_component = "identifier_example_component"
++            tv_id = "dev_1110001"
++            input_cap = "identifier_example_input"
++            playback_cap = "identifier_playback"
++            state = BridgeState(tv_component, input_cap, "inputSource", "HDMI1", None, None)
++            src = BridgeCommandDescriptor(tv_component, input_cap, 1, "setInputSource",
++                (BridgeCommandArgument("id", True, False, {"type":"string"}),),
++                "advanced", "state", "setInputSource", "capability")
++            playback = BridgeCommandDescriptor(tv_component, playback_cap, 1, "setPlaybackStatus",
++                (BridgeCommandArgument("status", True, False, {"type":"string", "enum":["playing","paused"]}),),
++                "advanced", "state", "setPlaybackStatus", "capability")
++            tv = BridgeDevice(tv_id, "loc_test", None, "TV", None, True,
++                states={state.key:state}, commands=(src, playback))
++            self.runtime.inventory.devices = {tv_id:tv}
++            added, listeners = [], []
++            self.runtime.subscribe = lambda callback: (listeners.append(callback) or (lambda: None))
++            entry = SimpleNamespace(runtime_data=self.runtime, async_on_unload=lambda callback: None)
++            for setup in (setup_select, setup_button):
++                asyncio.run(setup(None, entry, added.extend))
++            custom = [e for e in added if isinstance(e, SmartThingsWebTVSourceSelect)]
++            self.assertEqual(len(custom), 1)
++            self.assertEqual({e._attr_unique_id for e in custom},
++                {f"{tv_id}_{suffix}" for suffix in owner_tv_extra_suffixes(tv)})
++            self.assertEqual(owner_tv_extra_suffixes(self.device), ())
++            for cb in listeners:
++                cb()
++            self.assertEqual(len(added), 2)  # input dropdown + existing generic setPlaybackStatus
++            dropdown = next(e for e in custom if isinstance(e, SmartThingsWebTVSourceSelect))
++            self.assertEqual(dropdown.current_option, "Apple TV")
++            self.assertEqual(dropdown.options, ["TV", "Apple TV", "Nintendo"])
++            asyncio.run(dropdown.async_select_option("Nintendo"))
++            self.assertEqual(self.runtime.client.async_execute_command.call_args.kwargs["arguments"], ["HDMI4"])
++            self.assertEqual(dropdown.current_option, "Apple TV")
++            state.value = "HDMI4"
++            self.assertEqual(dropdown.current_option, "Nintendo")
++            services = SimpleNamespace(async_call=AsyncMock())
++            dropdown.hass = SimpleNamespace(services=services)
++            asyncio.run(dropdown.async_select_option("TV"))
++            services.async_call.assert_awaited_once_with("media_player", "select_source",
++                {"entity_id":"media_player.example_tuner","source":"TV"}, blocking=True)
++            tv.commands = ()
++            self.assertTrue(all(not e.available for e in custom))
++
+         def test_vehicle_door_lock_is_never_a_generic_button(self):
+             self.device.commands = tuple(replace(descriptor(command, "identifier_c4a91e"), capability_role="vehicledoorstate")
+                                          for command in ("lock", "unlock"))
+diff --git a/smartthings_web/tests/test_fan.py b/smartthings_web/tests/test_fan.py
+index 82128de..33e191a 100644
+--- a/smartthings_web/tests/test_fan.py
++++ b/smartthings_web/tests/test_fan.py
+@@ -69,10 +69,50 @@ sys.modules["smartthings_web.entity"] = entity_module
+ from smartthings_web.fan import SmartThingsWebFan  # noqa: E402
+ from smartthings_web.models import BridgeControl, BridgeDevice, BridgeState  # noqa: E402
+ 
++from smartthings_web.local_settings import configure
++configure({'tv_device': 'dev_1110001', 'tv_component': 'identifier_example_component', 'tv_input_capability': 'identifier_example_input', 'tv_remote_capability': 'identifier_example_remote', 'tv_volume_capability': 'identifier_example_volume', 'tv_mute_capability': 'identifier_example_mute', 'tv_source_labels': {'HDMI1': 'Apple TV', 'HDMI4': 'Nintendo', 'digitalTv': 'TV', 'TV': 'TV'}, 'tv_source_arguments': {'Apple TV': 'HDMI1', 'Nintendo': 'HDMI4'}, 'tv_tuner_label': 'TV', 'tv_tuner_entity': 'media_player.example_tuner', 'fan_speeds': {'dev_2220001': 3, 'dev_2220002': 3, 'dev_2220003': 5}, 'fan_fallback_device': 'dev_2220003', 'fan_fallback_script': 'example_fan_speed'})
++
+ 
+ class SmartThingsWebFanTests(unittest.TestCase):
+     """Expose implemented power methods when pushed switch state exists."""
+ 
++    def test_owner_vent_and_ceiling_speed_controls(self) -> None:
++        from smartthings_web.models import (
++            BridgeCommandArgument, BridgeCommandDescriptor, local_fan_speed_control,
++            local_fan_mode_control, number_controls, select_controls,
++        )
++        speed = BridgeState("main", "speed", "fanSpeed", 2, None, None)
++        mode = BridgeState("main", "mode", "mode", "auto", None, None)
++        supported = BridgeState("main", "mode", "supportedModes",
++            ["ventilation", "dryCooling", "dehumidifyCooling", "auto"], None, None)
++        power = BridgeState("main", "switch", "switch", "on", None, None)
++        commands = (
++            BridgeCommandDescriptor("main", "speed", 1, "setFanSpeed",
++                (BridgeCommandArgument("speed", True, False, {"type": "integer", "minimum": 0}),),
++                "advanced", "state", "setFanSpeed", "capability"),
++            BridgeCommandDescriptor("main", "mode", 1, "setMode",
++                (BridgeCommandArgument("mode", True, False, {"type": "string"}),),
++                "advanced", "state", "setMode", "capability"),
++        )
++        for device_id, count in (("dev_2220001", 3),
++                                 ("dev_2220002", 3),
++                                 ("dev_2220003", 5),
++                                 ("dev_999", None)):
++            device = BridgeDevice(device_id, "loc_001", None, "Fan", None, True,
++                states={x.key: x for x in (speed, mode, supported, power)}, commands=commands)
++            fan = SmartThingsWebFan(object(), device)
++            if count is None:
++                self.assertIsNone(local_fan_speed_control(device))
++                continue
++            self.assertEqual(fan.speed_count, count)
++            self.assertEqual(fan.percentage, round(200 / count))
++            self.assertEqual(number_controls(device)[0].maximum, count)
++            if count == 3:
++                self.assertEqual(fan.preset_mode, "auto")
++                self.assertEqual(len(select_controls(device)[0].options), 4)
++            else:
++                self.assertIsNone(local_fan_mode_control(device))
++
+     def test_switch_backed_fan_advertises_turn_on_and_turn_off(self) -> None:
+         switch = BridgeState(
+             "main",
+diff --git a/smartthings_web/tests/test_media_player.py b/smartthings_web/tests/test_media_player.py
+index 2373ec1..40096d1 100644
+--- a/smartthings_web/tests/test_media_player.py
++++ b/smartthings_web/tests/test_media_player.py
+@@ -40,8 +40,10 @@ class MediaPlayerEntityFeature(IntFlag):
+     REPEAT_SET = 1024
+     SHUFFLE_SET = 2048
+     SELECT_SOURCE = 4096
++    VOLUME_STEP = 8192
+ 
+ 
++media_module.MediaPlayerDeviceClass = type("MediaPlayerDeviceClass", (), {"TV": "tv"})
+ media_module.MediaPlayerEntity = MediaPlayerEntity  # type: ignore[attr-defined]
+ media_module.MediaPlayerEntityFeature = MediaPlayerEntityFeature  # type: ignore[attr-defined]
+ sys.modules["homeassistant.components.media_player"] = media_module
+@@ -86,12 +88,152 @@ from smartthings_web.media_player import (  # noqa: E402
+     SmartThingsWebMediaPlayer,
+     _preferred_command,
+ )
+-from smartthings_web.models import BridgeControl, BridgeDevice, BridgeState  # noqa: E402
++from smartthings_web.models import BridgeControl, BridgeDevice, BridgeState, BridgeCommandArgument, BridgeCommandDescriptor  # noqa: E402
++
++from smartthings_web.local_settings import configure
++configure({'tv_device': 'dev_1110001', 'tv_component': 'identifier_example_component', 'tv_input_capability': 'identifier_example_input', 'tv_remote_capability': 'identifier_example_remote', 'tv_volume_capability': 'identifier_example_volume', 'tv_mute_capability': 'identifier_example_mute', 'tv_source_labels': {'HDMI1': 'Apple TV', 'HDMI4': 'Nintendo', 'digitalTv': 'TV', 'TV': 'TV'}, 'tv_source_arguments': {'Apple TV': 'HDMI1', 'Nintendo': 'HDMI4'}, 'tv_tuner_label': 'TV', 'tv_tuner_entity': 'media_player.example_tuner', 'fan_speeds': {'dev_2220001': 3, 'dev_2220002': 3, 'dev_2220003': 5}, 'fan_fallback_device': 'dev_2220003', 'fan_fallback_script': 'example_fan_speed'})
+ 
+ 
+ class SmartThingsWebMediaPlayerTests(unittest.TestCase):
+     """Expose the command strings pushed by the live speaker devices."""
+ 
++    def test_owner_tv_power_with_no_playback(self) -> None:
++        switch = BridgeState("main", "switch", "switch", "on", None, None)
++        device = BridgeDevice("dev_1110001", "loc_001", None,
++            "TV", None, True, states={switch.key: switch})
++        player = SmartThingsWebMediaPlayer(object(), device)
++        self.assertEqual(player.state, "on")
++        switch.value = "off"
++        self.assertEqual(player.state, "off")
++
++    def test_owner_tv_input_uses_observed_attribute_and_exact_catalog(self) -> None:
++        component = "identifier_example_component"
++        capability = "identifier_example_input"
++        other = BridgeState(component, "identifier_fc8826c868c4", "inputSource", None, None, None)
++        state = BridgeState(component, capability, "inputSource", "HDMI1", None, None)
++        descriptor = BridgeCommandDescriptor(component, capability, 1, "setInputSource",
++            (BridgeCommandArgument("id", True, False, {"type": "string"}),),
++            "advanced", "state", "setInputSource", "capability")
++        device = BridgeDevice("dev_1110001", "loc_001", None, "TV", None, True,
++            states={other.key: other, state.key: state}, commands=(descriptor,))
++        calls = []
++        local_calls = []
++
++        class Client:
++            async def async_execute_command(self, **kwargs):
++                calls.append(kwargs)
++
++        class Services:
++            async def async_call(self, *args, **kwargs):
++                local_calls.append((args, kwargs))
++
++        player = SmartThingsWebMediaPlayer(type("Runtime", (), {"client": Client()})(), device)
++        player.hass = type("HA", (), {"services": Services()})()
++        self.assertEqual(player.source, "Apple TV")
++        self.assertEqual(player.source_list, ["TV", "Apple TV", "Nintendo"])
++        self.assertTrue(player.supported_features & MediaPlayerEntityFeature.SELECT_SOURCE)
++        asyncio.run(player.async_select_source("Nintendo"))
++        self.assertEqual(calls, [{
++            "target_type": "device", "target_id": device.device_id,
++            "component": component, "capability": capability, "attribute": "inputSource",
++            "command": "setInputSource", "arguments": ["HDMI4"],
++            "require_advanced": True, "confirm": False,
++        }])
++        self.assertEqual(player.source, "Apple TV")  # actual state only
++        state.value = "HDMI4"
++        self.assertEqual(player.source, "Nintendo")
++        asyncio.run(player.async_select_source("Apple TV"))
++        self.assertEqual(calls[-1]["arguments"], ["HDMI1"])
++        asyncio.run(player.async_select_source("TV"))
++        self.assertEqual(local_calls, [(("media_player", "select_source",
++            {"entity_id": "media_player.example_tuner", "source": "TV"}), {"blocking": True})])
++        with self.assertRaises(exceptions_module.HomeAssistantError):
++            asyncio.run(player.async_select_source("HDMI2"))
++        self.assertEqual(len(calls), 2)
++        device.commands = ()
++        self.assertFalse(player.supported_features & MediaPlayerEntityFeature.SELECT_SOURCE)
++
++    def test_owner_tv_audio_routes_exact_attributes_and_flags(self) -> None:
++        component = "identifier_example_component"
++        volume = "identifier_example_volume"
++        mute = "identifier_example_mute"
++        v = BridgeState(component, volume, "volume", 6, None, None)
++        m = BridgeState(component, mute, "mute", "unmuted", None, None)
++        commands = tuple(BridgeCommandDescriptor(component, cap, 1, cmd, args,
++            "advanced", "state", cmd, "capability") for cap, cmd, args in (
++                (volume, "setVolume", (BridgeCommandArgument("volume", True, False, {"type": "integer", "minimum": 0, "maximum": 100}),)),
++                (volume, "volumeUp", ()), (volume, "volumeDown", ()),
++                (mute, "mute", ()), (mute, "unmute", ()),
++                (mute, "setMute", (BridgeCommandArgument("state", True, False,
++                 {"type": "string", "enum": ["muted", "unmuted"]}),))))
++        device = BridgeDevice("dev_1110001", "loc_001", None, "TV", None, True,
++            states={v.key: v, m.key: m}, commands=commands)
++        calls = []
++        class Client:
++            async def async_execute_command(self, **kwargs):
++                calls.append(kwargs)
++        player = SmartThingsWebMediaPlayer(type("Runtime", (), {"client": Client()})(), device)
++        self.assertEqual(player.device_class, "tv")
++        for flag in (MediaPlayerEntityFeature.VOLUME_SET, MediaPlayerEntityFeature.VOLUME_STEP, MediaPlayerEntityFeature.VOLUME_MUTE):
++            self.assertTrue(player.supported_features & flag)
++        asyncio.run(player.async_set_volume_level(.07))
++        asyncio.run(player.async_volume_up())
++        asyncio.run(player.async_volume_down())
++        asyncio.run(player.async_mute_volume(True))
++        asyncio.run(player.async_mute_volume(False))
++        self.assertEqual([(x["capability"], x.get("attribute"), x["command"], x["arguments"]) for x in calls], [
++            (volume, "volume", "setVolume", [7]), (volume, "volume", "volumeUp", []),
++            (volume, "volume", "volumeDown", []), (mute, None, "setMute", ["muted"]), (mute, None, "setMute", ["unmuted"])])
++        self.assertTrue(all(x["require_advanced"] and not x["confirm"] for x in calls))
++        self.assertEqual(player.volume_level, .06)
++        self.assertFalse(player.is_volume_muted)  # receipt is not an optimistic state update
++        self.assertTrue(all("attribute" not in call for call in calls[-2:]))
++        m.value = "muted"
++        self.assertTrue(player.is_volume_muted)
++        m.value = "unknown"
++        self.assertIsNone(player.is_volume_muted)
++        device.commands = commands + (commands[-1],)
++        self.assertFalse(player.supported_features & MediaPlayerEntityFeature.VOLUME_MUTE)
++        with self.assertRaises(exceptions_module.HomeAssistantError):
++            asyncio.run(player.async_mute_volume(True))
++        self.assertEqual(len(calls), 5)
++        device.commands = ()
++        self.assertFalse(player.supported_features & MediaPlayerEntityFeature.VOLUME_STEP)
++        self.assertFalse(player.supported_features & MediaPlayerEntityFeature.VOLUME_SET)
++
++    def test_owner_tv_playback_catalog_actions_and_power_preservation(self):
++        switch = BridgeState("main", "switch", "switch", "on", None, None)
++        desc = BridgeCommandDescriptor("identifier_example_component", "identifier_example_remote", 1,
++            "send", (BridgeCommandArgument("keyValue", True, False,
++            {"type": "string", "enum": ["PLAY", "PAUSE", "PLAY_BACK"]}),
++            BridgeCommandArgument("keyState", False, False,
++            {"type": "string", "enum": ["PRESSED", "RELEASED", "PRESS_AND_RELEASED"]})),
++            "advanced", "state", "send", "capability")
++        device = BridgeDevice("dev_1110001", "loc_001", None, "TV", None, True,
++            states={switch.key: switch}, commands=(desc,))
++        calls = []
++        class Client:
++            async def async_execute_command(self, **kwargs):
++                calls.append(kwargs)
++        player = SmartThingsWebMediaPlayer(type("Runtime", (), {"client": Client()})(), device)
++        self.assertTrue(player.supported_features & MediaPlayerEntityFeature.PLAY)
++        self.assertTrue(player.supported_features & MediaPlayerEntityFeature.PAUSE)
++        asyncio.run(player.async_media_play_pause())
++        asyncio.run(player.async_media_play_pause())
++        asyncio.run(player.async_media_play())
++        asyncio.run(player.async_media_pause())
++        self.assertEqual([c["arguments"] for c in calls],
++            [[key, "PRESS_AND_RELEASED"] for key in ("PLAY_BACK", "PLAY_BACK", "PLAY", "PAUSE")])
++        self.assertTrue(all(c["command"] == "send" and c["capability"] == desc.capability
++            and c["component"] == desc.component and c["target_id"] == device.device_id
++            and c["require_advanced"] and not c["confirm"] and "attribute" not in c for c in calls))
++        self.assertEqual(player.state, "on")
++        device.commands = (desc, desc)
++        self.assertFalse(player.supported_features & MediaPlayerEntityFeature.PLAY)
++        with self.assertRaises(exceptions_module.HomeAssistantError):
++            asyncio.run(player.async_media_play_pause())
++        self.assertEqual(len(calls), 4)
++
+     def test_space_delimited_supported_commands_enable_all_speaker_controls(self) -> None:
+         values = {
+             "switch": "on",
+diff --git a/smartthings_web/tests/test_sensor.py b/smartthings_web/tests/test_sensor.py
+index a590432..73fe056 100644
+--- a/smartthings_web/tests/test_sensor.py
++++ b/smartthings_web/tests/test_sensor.py
+@@ -79,6 +79,10 @@ sys.modules["homeassistant.const"] = const_module
+ core_module = ModuleType("homeassistant.core")
+ core_module.HomeAssistant = object  # type: ignore[attr-defined]
+ sys.modules["homeassistant.core"] = core_module
++exceptions_module = ModuleType("homeassistant.exceptions")
++exceptions_module.HomeAssistantError = Exception
++sys.modules["homeassistant.exceptions"] = exceptions_module
++
+ 
+ sys.modules.setdefault("homeassistant.helpers", ModuleType("homeassistant.helpers"))
+ entity_platform = ModuleType("homeassistant.helpers.entity_platform")
+@@ -106,7 +110,23 @@ class SmartThingsWebEntity:
+ 
+ 
+ entity_module.SmartThingsWebEntity = SmartThingsWebEntity  # type: ignore[attr-defined]
+-entity_module.SmartThingsWebDeviceEntity = type("SmartThingsWebDeviceEntity", (), {})  # type: ignore[attr-defined]
++class SmartThingsWebDeviceEntity:
++    def __init__(self, runtime, device, suffix, name):
++        self.runtime = runtime
++        self.device_id = device.device_id
++        self._attr_unique_id = f"{self.device_id}_{suffix}"
++        self._attr_name = name
++
++    @property
++    def bridge_device(self):
++        return self.runtime.inventory.devices.get(self.device_id)
++
++    @property
++    def available(self):
++        return self.bridge_device is not None and self.bridge_device.online
++
++
++entity_module.SmartThingsWebDeviceEntity = SmartThingsWebDeviceEntity
+ entity_module.device_info_for = lambda *_args, **_kwargs: {}  # type: ignore[attr-defined]
+ entity_module.device_icon_for = (  # type: ignore[attr-defined]
+     lambda device: "mdi:fridge" if device.device_type == "refrigerator" else None
+@@ -134,6 +154,25 @@ sensor_platform = sys.modules["smartthings_web.sensor"]
+ class SmartThingsWebSensorTests(unittest.TestCase):
+     """Keep string status content without violating HA numeric sensor contracts."""
+ 
++    def test_cooker_status_entity_tracks_two_attributes(self):
++        from smartthings_web.sensor import SmartThingsWebCookerStatusSensor
++        state = BridgeState("main", "cooker", "cookerState", "ready", None, None)
++        mode = BridgeState("main", "cookerMode", "cookerMode", "cooking", None, None)
++        device = BridgeDevice("dev_001", "loc_001", None, "Rice Cooker", None, True,
++                              states={state.key: state, mode.key: mode})
++        runtime = SmartThingsWebRuntime(object(), "loc_001", BridgeInventory(
++            1, True, "test", "5", {}, {}, {device.device_id: device}))
++        entity = SmartThingsWebCookerStatusSensor(runtime, device)
++        self.assertTrue(entity.available)
++        self.assertEqual(entity.native_value, "대기 중")
++        state.value = "running"
++        self.assertEqual(entity.native_value, "취사 중")
++        mode.value = "keepWarm"
++        self.assertEqual(entity.native_value, "보온 중")
++        state.value = "unknown"
++        self.assertIsNone(entity.native_value)
++        self.assertFalse(entity.available)
++
+     def test_people_counter_is_numeric_measurement_not_motion_or_total(self):
+         state = BridgeState("main", "identifier_counter", "peopleCounter", 3, None, None)
+         device = BridgeDevice("dev_001", "loc_001", None, "Counter", "motion_sensor_1", True,

@@ -1,0 +1,186 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "SmartThings Web Bridge 연결",
+        "description": "앱에서 자동 감지한 Bridge 주소가 입력됩니다. Bridge 앱에서 페어링 코드를 생성한 뒤 입력하세요.",
+        "data": {
+          "bridge_url": "Bridge 주소",
+          "pairing_code": "페어링 코드"
+        }
+      },
+      "location": {
+        "title": "SmartThings 위치 선택",
+        "description": "Home Assistant에 추가할 위치를 선택하세요.",
+        "data": {
+          "location_id": "위치"
+        }
+      },
+      "reauth_confirm": {
+        "title": "Bridge 페어링 갱신",
+        "description": "Bridge 애드온에서 새 페어링 코드를 생성한 뒤 입력하세요.",
+        "data": {
+          "pairing_code": "페어링 코드"
+        }
+      }
+    },
+    "error": {
+      "cannot_connect": "Bridge에 연결할 수 없습니다",
+      "invalid_pairing_code": "페어링 코드가 잘못되었거나 만료되었습니다",
+      "no_devices": "Bridge에서 발견한 위치가 없습니다",
+      "invalid_location": "표시된 위치 중 하나를 선택하세요",
+      "invalid_bridge_url": "Bridge 주소는 경로 없이 로컬 http(s) 주소로 입력하세요"
+    },
+    "abort": {
+      "already_configured": "이 SmartThings 위치는 이미 구성되어 있습니다",
+      "invalid_flow": "설정을 다시 시작하고 Bridge와 다시 페어링하세요",
+      "not_smartthings_web_bridge": "SmartThings Web Bridge 앱에서 전달된 검색 정보가 아닙니다",
+      "invalid_discovery": "Bridge 앱이 잘못된 내부 주소를 전달했습니다"
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "SmartThings Web 옵션",
+        "data_description": {"sync_rooms": "기본 켬입니다. 명시적으로 저장한 끔은 유지합니다. 켜면 Advanced에서 확인한 방으로 기존 기기 영역도 덮어씁니다. 방이 명시적으로 해제되면 영역도 해제합니다. 엔티티별 영역 설정은 유지합니다. 끄면 기존 HA 기기 영역을 보존합니다."},
+        "data": {
+          "control_mode": "제어 모드",
+          "sync_rooms": "SmartThings 방과 기기 영역 동기화"
+        }
+      }
+    }
+  },
+  "issues": {
+    "samsung_login_required": {
+      "title": "SmartThings Web Bridge에 Samsung 로그인이 필요합니다",
+      "description": "Bridge 애드온을 열어 Samsung 웹 로그인 세션을 갱신하세요. Home Assistant 재인증은 로컬 Bridge 페어링 토큰만 갱신합니다."
+    },
+    "location_not_found": {
+      "title": "SmartThings Web Bridge가 이 위치를 알려 주지 않습니다",
+      "description": "Bridge가 이 항목의 SmartThings 위치를 더 이상 보고하지 않습니다. Home Assistant는 이 항목의 기기와 엔티티를 지우지 않고 그대로 두었습니다. Bridge 애드온이 이 위치가 있는 Samsung 계정으로 로그인되어 있는지 확인하세요. 애드온을 다시 설치했거나 데이터가 초기화되었다면, 그 전에 만든 Home Assistant 백업에서 애드온을 복원하세요. 기기 ID가 되돌아옵니다. 그런 백업이 없으면 이 항목을 삭제한 뒤 위치를 다시 추가하세요."
+    }
+  },
+  "entity": {
+    "sensor": {
+      "hub_firmware": { "name": "허브 펌웨어" },
+      "vehicle_battery_level": { "name": "배터리" },
+      "vehicle_charging_remain_time": { "name": "충전 잔여 시간" },
+      "vehicle_charging_detail": { "name": "충전 상세" },
+      "vehicle_charging_state": { "name": "충전 상태" },
+      "vehicle_engine_state": { "name": "시동 상태" },
+      "vehicle_fuel_level": { "name": "남은 연료" },
+      "vehicle_odometer": { "name": "총 주행 거리" },
+      "vehicle_range": { "name": "주행 가능 거리" },
+      "vehicle_cabin_temperature": { "name": "실내 온도" },
+      "vehicle_hvac_speed": { "name": "팬 속도" },
+      "vehicle_make": { "name": "제조사" },
+      "vehicle_model": { "name": "모델" },
+      "vehicle_trim": { "name": "트림" },
+      "vehicle_year": { "name": "연식" },
+      "vehicle_color": { "name": "색상" },
+      "temperature": { "name": "온도" },
+      "humidity": { "name": "습도" },
+      "battery": { "name": "배터리" },
+      "power": { "name": "전력" },
+      "energy": { "name": "에너지" },
+      "voltage": { "name": "전압" },
+      "current": { "name": "전류" },
+      "illuminance": { "name": "조도" },
+      "carbon_dioxide": { "name": "이산화탄소" },
+      "fine_dust": { "name": "초미세먼지" },
+      "very_fine_dust": { "name": "극초미세먼지" },
+      "dust": { "name": "미세먼지" },
+      "rssi": { "name": "RSSI" },
+      "lqi": { "name": "LQI" },
+      "signal_metrics": { "name": "수신 신호 메트릭" },
+      "air_quality": { "name": "공기질" },
+      "atmospheric_pressure": { "name": "기압" },
+      "filter_life_remaining": { "name": "필터 잔여 수명" },
+      "tvoc": { "name": "총휘발성유기화합물" },
+      "formaldehyde": { "name": "포름알데히드" },
+      "odor": { "name": "냄새" },
+      "sound_pressure": { "name": "음압" },
+      "people": { "name": "인원" },
+      "remaining_time": { "name": "남은 시간" },
+      "operation_time": { "name": "동작 시간" },
+      "check_interval": { "name": "확인 주기" },
+      "image_transfer_progress": { "name": "이미지 전송 진행률" },
+      "capture_time": { "name": "촬영 시간" },
+      "clip": { "name": "클립 메타데이터" },
+      "image": { "name": "이미지 메타데이터" },
+      "stream": { "name": "스트림 메타데이터" },
+      "supported_sound_types": { "name": "지원 소리 유형" },
+      "status": { "name": "상태" },
+      "health_status": { "name": "상태 진단" },
+      "device_status": { "name": "기기 상태" },
+      "value": { "name": "값" }
+    },
+    "binary_sensor": {
+      "vehicle_front_left_door": { "name": "앞 좌측 문" },
+      "vehicle_front_right_door": { "name": "앞 우측 문" },
+      "vehicle_rear_left_door": { "name": "뒤 좌측 문" },
+      "vehicle_rear_right_door": { "name": "뒤 우측 문" },
+      "vehicle_lock_state": { "name": "차량 잠금" },
+      "vehicle_front_left_window": { "name": "앞 좌측 창문" },
+      "vehicle_front_right_window": { "name": "앞 우측 창문" },
+      "vehicle_rear_left_window": { "name": "뒤 좌측 창문" },
+      "vehicle_rear_right_window": { "name": "뒤 우측 창문" },
+      "vehicle_warning_auxiliary_battery": { "name": "보조 배터리" },
+      "vehicle_warning_brake_fluid": { "name": "브레이크 오일" },
+      "vehicle_warning_electric_vehicle_battery": { "name": "차량 배터리" },
+      "vehicle_warning_engine_oil": { "name": "엔진 오일" },
+      "vehicle_warning_fuel": { "name": "연료 부족" },
+      "vehicle_warning_lamp_wire": { "name": "램프 와이어" },
+      "vehicle_warning_smart_key_battery": { "name": "스마트키 배터리" },
+      "vehicle_warning_tire_pressure_front_left": { "name": "타이어 공기압: 앞 좌측" },
+      "vehicle_warning_tire_pressure_front_right": { "name": "타이어 공기압: 앞 우측" },
+      "vehicle_warning_tire_pressure_rear_left": { "name": "타이어 공기압: 뒤 좌측" },
+      "vehicle_warning_tire_pressure_rear_right": { "name": "타이어 공기압: 뒤 우측" },
+      "vehicle_warning_washer_fluid": { "name": "워셔액" },
+      "vehicle_tire_pressure": { "name": "타이어 공기압" },
+      "vehicle_driving": { "name": "운전 상태" },
+      "vehicle_charging_plug": { "name": "충전기 연결" },
+      "vehicle_hvac": { "name": "공조 상태" },
+      "vehicle_defog": { "name": "앞 유리 성에 제거" },
+      "acceleration": { "name": "가속도" },
+      "contact": { "name": "열림 감지" },
+      "door": { "name": "문" },
+      "filter_status": { "name": "필터 상태" },
+      "motion": { "name": "움직임" },
+      "occupancy": { "name": "재실" },
+      "moisture": { "name": "수분" },
+      "presence": { "name": "재실" },
+      "sound": { "name": "소리" },
+      "tamper": { "name": "변조 감지" },
+      "gas": { "name": "가스" },
+      "smoke": { "name": "연기" },
+      "carbon_monoxide": { "name": "일산화탄소" }
+    },
+    "lock": {
+      "door_lock": { "name": "잠금" },
+      "vehicle_door_lock": { "name": "도어 잠금" }
+    },
+    "switch": {
+      "vehicle_engine": { "name": "시동" },
+      "vehicle_charging": { "name": "충전" }
+    },
+    "button": {
+      "vehicle_hvac_remote_on": { "name": "공조/시동 켜기" },
+      "vehicle_hvac_remote_off": { "name": "공조/시동 끄기" },
+      "refresh": { "name": "새로고침" },
+      "rule_run": { "name": "{rule} 실행" },
+      "hub_ping": { "name": "허브 Ping" },
+      "hub_reboot": { "name": "허브 재부팅" },
+      "hub_zwave_repair": { "name": "Z-Wave 네트워크 복구" }
+    },
+    "select": {
+      "location_mode": { "name": "위치 모드" }
+    },
+    "update": {
+      "firmware": { "name": "펌웨어" }
+    },
+    "event": {
+      "button": { "name": "버튼" }
+    }
+  }
+}
