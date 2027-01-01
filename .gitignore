@@ -1,0 +1,6 @@
+smartthings_web_local.json
+**/smartthings_web_local.json
+*.tgz
+__pycache__/
+*.pyc
+.env
